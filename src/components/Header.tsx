@@ -14,9 +14,12 @@ import {
   Smartphone,
   Command,
   Cloud,
+  CloudOff,
   RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
-import { cloudSync, type SyncStatus } from '../utils/firebaseSync';
+import { syncEngine, type SyncStatus } from '../utils/syncEngine';
+import { parseLocalDate } from '../utils/date';
 
 export type AppTab = 'daily' | 'challenges' | 'progress';
 
@@ -57,17 +60,14 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAccountModal,
 }) => {
   const isToday = selectedDate === currentDate;
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => cloudSync.getStatus());
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => syncEngine.getStatus());
 
   useEffect(() => {
-    const unsub = cloudSync.onSyncChange((status) => {
-      setSyncStatus(status);
-    });
-    return unsub;
+    return syncEngine.onStatusChange(setSyncStatus);
   }, []);
 
   const formatDateLabel = (dateStr: string) => {
-    const d = new Date(dateStr + 'T00:00:00');
+    const d = parseLocalDate(dateStr);
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: 'short' });
   };
 
@@ -77,7 +77,27 @@ export const Header: React.FC<HeaderProps> = ({
     { key: 'progress', label: 'Progress', icon: <BarChart2 className="w-4 h-4" /> },
   ];
 
-  const user = cloudSync.getUser();
+  const pillClasses =
+    syncStatus.state === 'synced'
+      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+      : syncStatus.state === 'syncing'
+        ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+        : syncStatus.state === 'pending'
+          ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+          : syncStatus.state === 'auth_error' || syncStatus.state === 'error'
+            ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+            : 'bg-stone-100 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300';
+
+  const pillTitle =
+    syncStatus.state === 'synced'
+      ? `Synced to ${syncStatus.engine === 'sqlite' ? 'SQLite' : 'Server'}${syncStatus.liveConnected ? ' (Live SSE)' : ''} • ${syncStatus.lastSyncedAt || ''}`
+      : syncStatus.state === 'syncing'
+        ? 'Syncing with server...'
+        : syncStatus.state === 'pending'
+          ? `${syncStatus.pendingCount} offline change(s) queued`
+          : syncStatus.state === 'auth_error'
+            ? 'API token required (tap to configure)'
+            : syncStatus.errorMessage || 'Offline mode (saved in IndexedDB)';
 
   return (
     <header
@@ -88,16 +108,15 @@ export const Header: React.FC<HeaderProps> = ({
       className="sticky top-0 z-30 bg-[#F9F8F5] dark:bg-stone-900 border-b border-stone-200/80 dark:border-stone-800 px-4 pb-2.5 transition-colors select-none"
     >
       <div className={`mx-auto transition-all duration-300 ${layoutMode === 'dashboard' ? 'max-w-5xl' : 'max-w-md'}`}>
-        {/* Top row: logo, date, actions */}
         <div className="flex items-center justify-between mb-3 gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onOpenAccountModal}
-              className="text-left group cursor-pointer focus:outline-none flex items-center gap-2 active-tactile"
-              title="Momentum • Personal Account & Sync Settings"
+              className="text-left group cursor-pointer focus:outline-none flex items-center gap-2 active-tactile min-w-0"
+              title="Momentum • Sync, Reminders & Automation Settings"
             >
-              <h1 className="text-lg font-black tracking-tight text-stone-900 dark:text-stone-100 flex items-center gap-1.5 select-none">
+              <h1 className="text-lg font-black tracking-tight text-stone-900 dark:text-stone-100 flex items-center gap-1.5 select-none truncate">
                 Momentum
                 <span className="text-xs font-normal text-stone-400 dark:text-stone-500">
                   • {isToday ? 'Today' : formatDateLabel(selectedDate)}
@@ -106,38 +125,42 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Cloud Sync Status Pill */}
+          <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
+            {/* Live Sync Status Pill */}
             <button
               type="button"
               onClick={onOpenAccountModal}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold transition-colors shadow-xs active-tactile ${
-                user
-                  ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
-                  : 'bg-stone-100 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300'
-              }`}
-              title={
-                syncStatus.state === 'syncing'
-                  ? 'Synchronizing with cloud...'
-                  : user
-                  ? `Synced as ${user.email} (Tap for Account Settings)`
-                  : 'Sign in to sync across devices'
-              }
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold transition-colors shadow-xs active-tactile ${pillClasses}`}
+              title={pillTitle}
             >
               {syncStatus.state === 'syncing' ? (
                 <>
-                  <RefreshCw className="w-3 h-3 text-indigo-500 animate-spin" />
+                  <RefreshCw className="w-3 h-3 animate-spin" />
                   <span className="hidden sm:inline text-[11px]">Syncing</span>
                 </>
-              ) : user ? (
+              ) : syncStatus.state === 'synced' ? (
                 <>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="hidden sm:inline text-[11px]">Synced</span>
+                  <span className={`w-2 h-2 rounded-full bg-emerald-500 ${syncStatus.liveConnected ? 'animate-pulse' : ''}`} />
+                  <span className="hidden sm:inline text-[11px]">
+                    {syncStatus.engine === 'sqlite' ? 'Synced' : 'Saved'}
+                  </span>
+                </>
+              ) : syncStatus.state === 'pending' ? (
+                <>
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span className="text-[11px]">{syncStatus.pendingCount}</span>
+                </>
+              ) : syncStatus.state === 'auth_error' || syncStatus.state === 'error' ? (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline text-[11px]">
+                    {syncStatus.state === 'auth_error' ? 'Token' : 'Sync'}
+                  </span>
                 </>
               ) : (
                 <>
-                  <Cloud className="w-3.5 h-3.5 text-stone-500" />
-                  <span className="hidden sm:inline text-[11px]">Sync</span>
+                  <CloudOff className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline text-[11px]">Local</span>
                 </>
               )}
             </button>
@@ -174,7 +197,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onToggleLayoutMode}
               className="hidden sm:flex p-2 rounded-full bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors shadow-xs active-tactile"
-              title={layoutMode === 'dashboard' ? 'Switch to Mobile Preview Frame (V)' : 'Switch to Desktop Dashboard View (V)'}
+              title={layoutMode === 'dashboard' ? 'Switch to Compact Frame (V)' : 'Switch to Wide Dashboard (V)'}
             >
               {layoutMode === 'dashboard' ? <Smartphone className="w-4 h-4" /> : <LayoutDashboard className="w-4 h-4 text-stone-800 dark:text-stone-200" />}
             </button>
@@ -191,7 +214,7 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Import */}
             <button
               onClick={onOpenImport}
-              className="p-2 rounded-full bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors shadow-xs active-tactile"
+              className="hidden sm:flex p-2 rounded-full bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 transition-colors shadow-xs active-tactile"
               title="Import from Gemini Notebook (I)"
             >
               <Sparkles className="w-4 h-4 text-amber-500" />
