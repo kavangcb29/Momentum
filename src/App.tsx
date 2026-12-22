@@ -23,6 +23,7 @@ import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { AccountSyncModal } from './components/AccountSyncModal';
 import { soundManager } from './utils/audio';
 import { cloudSync } from './utils/firebaseSync';
+import { copyToClipboard } from './utils/clipboard';
 import {
   ArrowLeft,
   ArrowRight,
@@ -400,9 +401,12 @@ export function App() {
     if (navigator.share) {
       navigator.share({ title: 'Momentum Streak', text: shareText }).catch(() => {});
     } else {
-      navigator.clipboard.writeText(shareText);
-      setCopiedShare(true);
-      setTimeout(() => setCopiedShare(false), 2000);
+      copyToClipboard(shareText).then((copied) => {
+        if (copied) {
+          setCopiedShare(true);
+          setTimeout(() => setCopiedShare(false), 2000);
+        }
+      });
     }
   };
 

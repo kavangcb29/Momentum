@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { X, Sparkles, Check, AlertCircle, Upload, Copy, FileText, Calendar } from 'lucide-react';
 import { parseGeminiNotebookPayload, type ParseResult } from '../utils/geminiParser';
+import { copyToClipboard } from '../utils/clipboard';
 import type { Habit, DayLog } from '../types';
 
 interface GeminiImportModalProps {
@@ -83,9 +84,12 @@ export const GeminiImportModal: React.FC<GeminiImportModalProps> = ({
   };
 
   const handleCopyPrompt = () => {
-    navigator.clipboard.writeText(GEMINI_PROMPT_TEMPLATE);
-    setCopiedPrompt(true);
-    setTimeout(() => setCopiedPrompt(false), 2000);
+    copyToClipboard(GEMINI_PROMPT_TEMPLATE).then((copied) => {
+      if (copied) {
+        setCopiedPrompt(true);
+        setTimeout(() => setCopiedPrompt(false), 2000);
+      }
+    });
   };
 
   const detectedHabits = parseResult?.habits || [];

@@ -1,0 +1,85 @@
+name: Deploy to HomeDroid
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'android/**'
+      - 'archive/**'
+      - 'ci/**'
+      - 'docs/**'
+      - '*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: homedroid-deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Trigger HomeDroid Deploy Hook
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check HomeDroid Secrets
+        id: check
+        env:
+          HOMEDROID_URL: ${{ secrets.HOMEDROID_URL }}
+          HOMEDROID_DEPLOY_ID: ${{ secrets.HOMEDROID_DEPLOY_ID }}
+          HOMEDROID_TOKEN: ${{ secrets.HOMEDROID_TOKEN }}
+        run: |
+          if [ -z "$HOMEDROID_URL" ] || [ -z "$HOMEDROID_DEPLOY_ID" ] || [ -z "$HOMEDROID_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### HomeDroid deploy hook skipped"
+              echo "Add these repository secrets under **Settings → Secrets and variables → Actions** to enable auto-deploy on push to \`main\`:"
+              echo "- \`HOMEDROID_URL\` — Public HTTPS/Tailscale URL of your HomeDroid dashboard (e.g. \`https://deploy.example.com\`, no trailing slash)"
+              echo "- \`HOMEDROID_DEPLOY_ID\` — Your deployment ID in HomeDroid (e.g. \`momentum\`)"
+              echo "- \`HOMEDROID_TOKEN\` — One-time deploy token shown when creating the deployment (or regenerating in **Deploy hooks**)"
+              echo ""
+              echo "Optional repository variable:"
+              echo "- \`HOMEDROID_DEPLOY_MODE\` — \`git\` (default, triggers \`POST /hooks/deploy/<id>?wait=1\`) or \`artifact\` (builds in CI and uploads \`dist/\` to \`POST /hooks/deploy/<id>/artifact?wait=1\`)"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout Source Code
+        if: steps.check.outputs.configured == 'true' && vars.HOMEDROID_DEPLOY_MODE == 'artifact'
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        if: steps.check.outputs.configured == 'true' && vars.HOMEDROID_DEPLOY_MODE == 'artifact'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Build & Upload Static Artifact to HomeDroid
+        if: steps.check.outputs.configured == 'true' && vars.HOMEDROID_DEPLOY_MODE == 'artifact'
+        env:
+          HOMEDROID_URL: ${{ secrets.HOMEDROID_URL }}
+          HOMEDROID_DEPLOY_ID: ${{ secrets.HOMEDROID_DEPLOY_ID }}
+          HOMEDROID_TOKEN: ${{ secrets.HOMEDROID_TOKEN }}
+        run: |
+          npm ci
+          npm run build
+          tar -czf site.tar.gz -C dist .
+          BASE_URL="${HOMEDROID_URL%/}"
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer ${HOMEDROID_TOKEN}" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @site.tar.gz \
+            "${BASE_URL}/hooks/deploy/${HOMEDROID_DEPLOY_ID}/artifact?wait=1"
+
+      - name: Trigger Git Redeploy on HomeDroid
+        if: steps.check.outputs.configured == 'true' && vars.HOMEDROID_DEPLOY_MODE != 'artifact'
+        env:
+          HOMEDROID_URL: ${{ secrets.HOMEDROID_URL }}
+          HOMEDROID_DEPLOY_ID: ${{ secrets.HOMEDROID_DEPLOY_ID }}
+          HOMEDROID_TOKEN: ${{ secrets.HOMEDROID_TOKEN }}
+        run: |
+          BASE_URL="${HOMEDROID_URL%/}"
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer ${HOMEDROID_TOKEN}" \
+            "${BASE_URL}/hooks/deploy/${HOMEDROID_DEPLOY_ID}?wait=1"
